@@ -1,0 +1,299 @@
+{
+  "spec": "pcb_design_base_rules",
+  "version": 1.1,
+  "scope": "ESP32-class boards through telco backplanes, FPGA fabric, and 100G-400G NICs",
+  "intent": "machine-consumable reference for downstream AI tooling",
+  "notes": [
+    {
+      "Two independent axes": "signal_class (electrical) and manufacturing_tier (fab capability)."
+    },
+    "Required tier for any net/part is resolved by the resolution_rule below.",
+    "Geometry values are representative defaults; confirm against the chosen fab capability sheet."
+  ],
+  "base_routing_rule": {
+    "statement": "Route with 45-degree chamfers or curved (arc) traces. No 90-degree corners.",
+    "detail": {
+      "below_2ghz_edge": "cosmetic/consistency only, apply for uniformity",
+      "above_2ghz_edge": "use arcs not chamfers; arcs hold impedance constant through bends",
+      "skew_compensation": "compensate at the point skew is created, never downstream"
+    }
+  },
+  "definitions": {
+    "edge_rate": "Signal rise/fall time. True driver of SI behavior, not clock frequency.",
+    "critical_length": {
+      "formula": "L = tr / (6 * tpd)",
+      "tpd_fr4": "150-180 ps/inch",
+      "meaning": "above L treat net as transmission line; below, as lumped"
+    },
+    "controlled_impedance": "Trace geometry + stackup tuned to a defined characteristic impedance.",
+    "reference_plane": "Continuous copper plane adjacent to a signal layer carrying its return current.",
+    "return_path": "Path of return current in the plane under the trace; must never cross a plane gap.",
+    "differential_pair": "Two coupled traces, equal/opposite signals, defined by Zdiff.",
+    "intra_pair_skew": "P-vs-N length/timing mismatch within one pair. The skew that matters.",
+    "inter_pair_skew": "Mismatch between separate lanes. Mostly irrelevant for CDR-equipped SerDes.",
+    "back_drill": "Controlled-depth drilling removing the unused via stub to kill resonance.",
+    "fanout": "Escape routing from under a BGA/fine-pitch package to open space.",
+    "dog_bone": "Fanout = SMD pad -> short trace -> via in the gap between balls.",
+    "via_in_pad": "Via in the component pad, filled and plated over. Needed for fine pitch + high speed.",
+    "microvia": "Laser-drilled via spanning adjacent layers only (HDI).",
+    "pitch": "Center-to-center spacing of BGA balls or package pins.",
+    "com": "Channel Operating Margin; IEEE 802.3 pass/fail metric replacing geometric DRC at 100G+.",
+    "ampacity": "Current a trace can carry for a given temperature rise; set by copper cross-section (width x thickness), layer, and copper weight."
+  },
+  "signal_classes": {
+    "LS_SE": {
+      "name": "Low-speed single-ended",
+      "examples": [
+        "GPIO",
+        "I2C",
+        "SPI",
+        "UART",
+        "control"
+      ],
+      "impedance": "none",
+      "route_style": "45_or_curve",
+      "intra_pair_skew": "n/a",
+      "spacing": ">=3x width",
+      "via_rule": "any",
+      "reference": "continuous GND under",
+      "min_tier": "T1"
+    },
+    "CI_SE": {
+      "name": "Controlled single-ended",
+      "examples": [
+        "clocks",
+        "RGMII",
+        "50ohm nets"
+      ],
+      "impedance": "50ohm",
+      "route_style": "45_or_curve",
+      "intra_pair_skew": "n/a",
+      "spacing": ">=3x width (>=5x for clocks)",
+      "via_rule": "min_stub",
+      "reference": "continuous GND under",
+      "min_tier": "T1"
+    },
+    "DP_LO": {
+      "name": "Differential low-speed",
+      "examples": [
+        "USB2 (90ohm)",
+        "CAN",
+        "RS-485"
+      ],
+      "impedance": "90ohm_diff",
+      "route_style": "45_or_curve_coupled",
+      "intra_pair_skew": "<=5 mil",
+      "spacing": ">=3x width pair-to-pair",
+      "via_rule": "symmetric",
+      "reference": "continuous GND under",
+      "min_tier": "T1"
+    },
+    "DP_HI": {
+      "name": "Differential high-speed SerDes",
+      "examples": [
+        "1G-25G",
+        "PCIe",
+        "10/25GbE",
+        "FPGA GTx"
+      ],
+      "impedance": "100ohm (85ohm PCIe Gen4+)",
+      "route_style": "arc_tightly_coupled",
+      "intra_pair_skew": "<=2 mil",
+      "spacing": ">=4-5x width pair-to-pair",
+      "via_rule": "back_drill_if_ge_10gbps",
+      "reference": "continuous, field-solved",
+      "min_tier": "T2",
+      "escalation": ">=10 Gbps forces T3 (back-drill)"
+    },
+    "DP_UL": {
+      "name": "Differential ultra PAM4",
+      "examples": [
+        "50G/100G/400G lanes",
+        "28-56 GBd"
+      ],
+      "impedance": "100ohm / 85ohm",
+      "route_style": "arc_only_field_solved",
+      "intra_pair_skew": "<=1 mil",
+      "spacing": "guard-GND, max separation",
+      "via_rule": "back_drill_mandatory, simulate_every_via",
+      "reference": "low-Df laminate, VLP copper",
+      "min_tier": "T4",
+      "escalation": "400G (56 GBd) forces T5",
+      "regime": "channel_simulation (COM / IBIS-AMI), not geometric DRC"
+    },
+    "DDR": {
+      "name": "Parallel memory",
+      "examples": [
+        "DDR3/4/5 DQ/DQS/CA"
+      ],
+      "impedance": "40ohm_SE / 80ohm_diff",
+      "route_style": "45_or_curve_flyby",
+      "intra_pair_skew": "per_vendor (tight DQ/DQS)",
+      "spacing": "serpentine bump >=3-4x width",
+      "via_rule": "min_stub",
+      "reference": "continuous GND under",
+      "min_tier": "T3"
+    },
+    "overrides": [
+      "Match within a pair, not between independent SerDes lanes (inter-lane matching is over-constraint).",
+      "DDR tolerances come from the memory vendor datasheet, not generic numbers.",
+      "DP_UL passes on COM/eye/BER after equalization, not on geometry."
+    ]
+  },
+  "fanout": {
+    "by_pitch": {
+      "ge_1.0mm": {
+        "method": "dog_bone",
+        "traces_between_vias": "1-2",
+        "layers": "dog-bone outer + 1-2 inner"
+      },
+      "0.8mm": {
+        "method": "dog_bone",
+        "traces_between_vias": "1 std / 2 HDI",
+        "layers": "2-4 signal"
+      },
+      "0.65mm": {
+        "method": "via_in_pad_or_dog_bone",
+        "traces_between_vias": "1",
+        "layers": "HDI recommended"
+      },
+      "le_0.5mm": {
+        "method": "via_in_pad_microvia_HDI",
+        "traces_between_vias": "0-1",
+        "layers": "stacked/staggered microvia"
+      }
+    },
+    "principles": [
+      "Dog-bone for pitch >=0.8mm and low-speed; via in diagonal gap, breakout at 45/arc.",
+      "Via-in-pad (filled, capped, plated) for fine pitch <=0.65mm AND all high-speed nets regardless of pitch.",
+      "Microvia/HDI when one escape layer cannot clear the ball field.",
+      "Quadrant escape; outer rows on top layers, inner rows on deeper layers.",
+      "Keep differential pairs together through entire escape with symmetric via positions.",
+      "Ground-via stitch adjacent to high-speed via transitions for low-inductance return.",
+      "Power/ground balls flood into planes with multiple vias each; do not dog-bone individually.",
+      "Decoupling on back side directly under the BGA power/ground via field."
+    ]
+  },
+  "manufacturing_tiers": {
+    "T1": {
+      "ordinal": 1,
+      "layers": 2,
+      "stackup": "GND pour top, PWR pour bottom; reference is pour not solid plane",
+      "via_tech": "through_only",
+      "min_trace_space": "6/6 mil",
+      "min_via_drill_pad": "0.30/0.60 mm"
+    },
+    "T2": {
+      "ordinal": 2,
+      "layers": 4,
+      "stackup": "SIG-GND-PWR-SIG; internal PWR plane + GND plane; solid reference available",
+      "via_tech": "through_only",
+      "min_trace_space": "5/5 mil (4/4 capable)",
+      "min_via_drill_pad": "0.25/0.50 mm"
+    },
+    "T3": {
+      "ordinal": 3,
+      "layers": "6-8",
+      "stackup": "multiple GND/PWR plane pairs; every signal layer referenced to adjacent GND",
+      "via_tech": "through + buried/blind (mechanical)",
+      "min_trace_space": "3.5/3.5 mil",
+      "min_via_drill_pad": "0.20/0.45 mm"
+    },
+    "T4": {
+      "ordinal": 4,
+      "layers": "8-12 HDI",
+      "stackup": "1+N+1 laser microvia outers over buried core",
+      "via_tech": "stacked/staggered microvia + buried",
+      "min_trace_space": "2.5/2.5 mil",
+      "min_via_drill_pad": "microvia 0.10 mm laser"
+    },
+    "T5": {
+      "ordinal": 5,
+      "layers": "12+ any-layer",
+      "stackup": "any-layer HDI, multiple microvia builds, back-drilled through-vias",
+      "via_tech": "any-layer microvia + back-drill",
+      "min_trace_space": "<2/2 mil",
+      "min_via_drill_pad": "microvia 0.075 mm"
+    }
+  },
+  "component_to_tier": [
+    {
+      "component": "through-hole / large SMD / connectors",
+      "min_tier": "T1",
+      "reason": "no reference-plane demand"
+    },
+    {
+      "component": "QFN/QFP >=0.5mm / ESP32 module",
+      "min_tier": "T1",
+      "reason": "dog-bone-free",
+      "pour reference adequate": null
+    },
+    {
+      "component": "BGA 0.8-1.0mm",
+      "min_tier": "T2",
+      "reason": "solid plane + dog-bone escape"
+    },
+    {
+      "component": "BGA 0.65mm",
+      "min_tier": "T3",
+      "reason": "escape needs buried/blind to clear ball field"
+    },
+    {
+      "component": "BGA 0.5mm",
+      "min_tier": "T4",
+      "reason": "requires microvia via-in-pad to escape"
+    },
+    {
+      "component": "BGA <=0.4mm",
+      "min_tier": "T5",
+      "reason": "any-layer HDI is the only manufacturable escape"
+    }
+  ],
+  "resolution_rule": {
+    "formula": "required_tier = max_by_ordinal(component_min_tier, signal_class_min_tier)",
+    "power_floor": "Blind/buried vias may be required for power delivery alone in dense BGA fields, independently raising the tier even when signal escape would be fine lower.\n",
+    "notes": [
+      "BGA pitch is the dominant gate; below 0.5mm pitch the part is unescapable without microvia VIP.",
+      "Higher tiers unlock tighter geometry but cost yield; jump only when a component or signal class requires it.",
+      "Through-via aspect ratio (~10:1) sets min drill for board thickness; thick boards push toward blind/buried.",
+      "A board is fabricated at the highest tier any component or net demands; isolate HDI region under the part that needs it.",
+      {
+        "Example": "0.8mm BGA (T2 by pitch) carrying 100G (T4 by class) builds at T4."
+      }
+    ]
+  },
+  "power_current": {
+    "basis": "IPC-2221 (conservative). IPC-2152 is the modern, more accurate standard and usually permits more current; use a calculator for final widths.",
+    "principle": "Current capacity scales with copper cross-section (width x thickness), not width alone.",
+    "copper_weight": {
+      "1oz": "~1.37 mil (34.8 um) thick; default",
+      "2oz": "~2.74 mil; doubles thickness, roughly doubles current at the same width"
+    },
+    "temperature_rise": "10C typical budget; 20C aggressive (allows a narrower trace)",
+    "external_1oz_10C_rise": {
+      "0.5A": "~6 mil",
+      "1A": "~10-12 mil",
+      "2A": "~30 mil",
+      "3A": "~50-55 mil",
+      "5A": "~100 mil"
+    },
+    "internal_layers": "derate to roughly half of external for the same geometry (buried copper sheds heat poorly)",
+    "vias": {
+      "note": "vias carry limited current; use parallel vias for any real power net",
+      "rule_of_thumb": "~1-3 A per 0.3 mm plated through-via depending on plating thickness; compute from barrel cross-section"
+    },
+    "rules": [
+      "Past a few amps, stop using traces; use a copper pour or plane.",
+      "Parallel multiple vias per power/ground net into the plane.",
+      "Confirm final widths with an IPC-2152 calculator, not the rule-of-thumb table.",
+      "Width values are starting points; verify against the fab capability sheet and thermal environment."
+    ]
+  },
+  "universal_constraints": [
+    "Solid continuous reference plane under every signal; no routing across plane gaps.",
+    "Decouple every power pin; place by inductance of the path, not just proximity.",
+    "Minimize every current-loop area (EMI proportional to loop-area x dI/dt).",
+    "Stitch grounds at board edges and near every layer transition.",
+    "Compensate skew at its source; keep pairs coupled through bends and vias."
+  ]
+}
